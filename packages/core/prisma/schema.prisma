@@ -1,0 +1,215 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id          String              @id @default(cuid())
+  email       String              @unique
+  name        String?
+  // { autoJoinMeetings, summaryRecipients: 'attendees'|'self', draftReplies }
+  settings    Json                @default("{}")
+  createdAt   DateTime            @default(now())
+  connections MailboxConnection[]
+}
+
+enum Provider {
+  google
+  microsoft
+}
+
+enum ConnectionStatus {
+  active
+  reauth_required
+  disconnected
+}
+
+model MailboxConnection {
+  id                   String           @id @default(cuid())
+  userId               String
+  user                 User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider             Provider
+  providerAccountEmail String
+  accessTokenEnc       String
+  refreshTokenEnc      String?
+  tokenExpiresAt       DateTime
+  scopes               String[]
+  // Gmail historyId / Graph mail deltaLink
+  syncCursor           String?
+  // Gmail watch / Graph subscription
+  watchRef             String?
+  watchExpiresAt       DateTime?
+  // our category key -> provider label id (Gmail) or category displayName (Outlook)
+  labelMap             Json             @default("{}")
+  status               ConnectionStatus @default(active)
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+
+  styleProfile   StyleProfile?
+  senderProfiles SenderProfile[]
+  emailEvents    EmailEvent[]
+  feedback       ClassificationFeedback[]
+  meetings       Meeting[]
+
+  @@unique([provider, providerAccountEmail])
+}
+
+model StyleProfile {
+  id                String            @id @default(cuid())
+  connectionId      String            @unique
+  connection        MailboxConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  formalityScore    Float
+  greetingPatterns  String[]
+  signoffPatterns   String[]
+  commonPhrases     String[]
+  punctuationHabits String[]
+  avgSentenceLen    Float
+  avgReplyLenWords  Float
+  contractionRatio  Float
+  // pre-rendered system-prompt block used verbatim when drafting replies
+  stylePrompt       String
+  sampleCount       Int
+  builtAt           DateTime          @default(now())
+}
+
+enum Relationship {
+  colleague
+  client_external
+  vendor
+  personal
+  automated
+  unknown
+}
+
+model SenderProfile {
+  id                String            @id @default(cuid())
+  connectionId      String
+  connection        MailboxConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  senderEmail       String
+  senderDomain      String
+  relationship      Relationship      @default(unknown)
+  isAutomated       Boolean           @default(false)
+  automationSignals String[]
+  emailsReceived    Int               @default(0)
+  emailsReplied     Int               @default(0)
+  // one-line LLM note, e.g. "casual, first names, short replies"
+  toneHint          String?
+  lastInteractionAt DateTime?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  @@unique([connectionId, senderEmail])
+  @@index([connectionId, senderDomain])
+}
+
+enum EmailCategory {
+  to_respond
+  action_needed
+  fyi
+  marketing
+  low_priority
+}
+
+// Metadata-only audit/learning record. Never stores subject or body text.
+model EmailEvent {
+  id                    String            @id @default(cuid())
+  connectionId          String
+  connection            MailboxConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  providerMessageId     String
+  providerThreadId      String
+  senderEmail           String
+  receivedAt            DateTime
+  category              EmailCategory
+  confidence            Float
+  needsReply            Boolean           @default(false)
+  source                String // 'heuristic' | 'llm'
+  modelUsed             String?
+  draftCreated          Boolean           @default(false)
+  providerDraftId       String?
+  userCorrectedCategory EmailCategory?
+  classifiedAt          DateTime          @default(now())
+
+  @@unique([connectionId, providerMessageId])
+  @@index([connectionId, classifiedAt])
+}
+
+model ClassificationFeedback {
+  id           String            @id @default(cuid())
+  connectionId String
+  connection   MailboxConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  senderEmail  String
+  senderDomain String
+  predicted    EmailCategory
+  corrected    EmailCategory
+  createdAt    DateTime          @default(now())
+
+  @@index([connectionId, senderEmail])
+  @@index([connectionId, senderDomain])
+}
+
+enum MeetingStatus {
+  scheduled
+  bot_scheduled
+  summarized
+  failed
+  skipped
+}
+
+model Meeting {
+  id              String            @id @default(cuid())
+  connectionId    String
+  connection      MailboxConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  providerEventId String
+  title           String
+  meetingUrl      String
+  platform        String // 'meet' | 'teams'
+  startsAt        DateTime
+  endsAt          DateTime?
+  // [{ email, name? }] — emails only, needed to deliver the summary
+  attendees       Json              @default("[]")
+  recallBotId     String?           @unique
+  status          MeetingStatus     @default(scheduled)
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  summary         MeetingSummary?
+
+  @@unique([connectionId, providerEventId])
+}
+
+model MeetingSummary {
+  id          String   @id @default(cuid())
+  meetingId   String   @unique
+  meeting     Meeting  @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  // { overview, decisions[], action_items[{owner,task,due}], follow_ups[] }
+  summary     Json
+  deliveredTo String[]
+  deliveredAt DateTime?
+  createdAt   DateTime @default(now())
+}
+
+model OAuthState {
+  state        String   @id
+  provider     Provider
+  codeVerifier String?
+  // set when an already-signed-in user connects an additional provider
+  userId       String?
+  createdAt    DateTime @default(now())
+  expiresAt    DateTime
+}
+
+// Operational trail: job name, entity, outcome. Never content.
+model JobAudit {
+  id        String   @id @default(cuid())
+  queue     String
+  jobName   String
+  entityId  String?
+  outcome   String // 'ok' | 'skipped' | 'error'
+  detail    String?
+  createdAt DateTime @default(now())
+
+  @@index([queue, createdAt])
+}

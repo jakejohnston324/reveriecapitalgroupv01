@@ -1,0 +1,24 @@
+{
+  "name": "inboxpilot",
+  "private": true,
+  "scripts": {
+    "dev": "pnpm --parallel -r dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "db:generate": "pnpm --filter @inboxpilot/core db:generate",
+    "db:migrate": "pnpm --filter @inboxpilot/core db:migrate"
+  },
+  "pnpm": {
+    "overrides": {
+      "ioredis": "^5.11.1"
+    },
+    "onlyBuiltDependencies": [
+      "@prisma/client",
+      "@prisma/engines",
+      "esbuild",
+      "msgpackr-extract",
+      "prisma",
+      "sharp"
+    ]
+  }
+}

@@ -1,6 +1,7 @@
 # Architecture Plan — AI Email & Meeting Assistant (Fyxer-style)
 
-Status: **proposed — awaiting sign-off before implementation.**
+Status: **implemented.** This document describes the system as built; see
+[README.md](./README.md) for setup and deployment instructions.
 
 ## 1. Stack
 
